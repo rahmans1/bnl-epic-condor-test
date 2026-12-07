@@ -67,6 +67,15 @@ them without Claude. Ask for that directly:
 - *"Write a shell script I can rerun myself for this configuration."*
 - *"What does `-B` change in the job, and which files does it write?"*
 
+A second skill,
+[`epic-condor-validate`](.claude/skills/epic-condor-validate/SKILL.md), takes
+over once a run has finished: *"How did the run go?"*, *"Make validation
+plots for the sample I just ran"*, *"What plots would be useful for it?"*. It
+summarises the jobs, looks at what the RECO files hold, finds what others
+have plotted for similar samples (or asks you for an example deck),
+histograms every file on Condor and draws acceptance, efficiency and
+resolution plots.
+
 The skill file itself is a short, readable runbook: mode choice, dry run →
 local test → full run, monitoring, output checks and failure handling. The
 sections below are the full reference.

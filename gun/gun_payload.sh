@@ -15,6 +15,7 @@ CHUNK=${1:?chunk index}
 RUN_DIR=${2:?run directory}
 WORK=${3:?work directory}
 source "${RUN_DIR}/run.env"
+source "$(dirname "$(dirname "$(realpath "$0")")")/output_format.sh"
 
 TASKNAME=${SAMPLE}.$(printf '%04d' "${CHUNK}")
 # run.sh: GUN_STEM_HASH is the stem's first 7 hex digits; the seed is
@@ -26,6 +27,12 @@ LOG_TEMP=${WORK}/LOG; FULL_TEMP=${WORK}/FULL; RECO_TEMP=${WORK}/RECO
 mkdir -p "${LOG_TEMP}" "${FULL_TEMP}" "${RECO_TEMP}"
 STAGES_LOG=${LOG_TEMP}/${TASKNAME}.stages.log
 cd "${WORK}"
+# The FULL and RECO files are named relative to the work directory (the
+# current directory). An RNTuple file created under a path of 255 characters
+# or more cannot be read back (ROOT up to 6.42.00 aborts in RMiniFile, even
+# on a copy at a short path), and a long sample name under a scratch
+# directory reaches that: eicrecon then aborts on the FULL file.
+FULL_FILE=FULL/${TASKNAME}.${FULL_SUFFIX}; RECO_FILE=RECO/${TASKNAME}.${RECO_SUFFIX}
 
 CURRENT_STAGE=""
 stage() {
@@ -55,7 +62,7 @@ stage geometry start
 stage geometry ok "$(basename "${DETECTOR_COMPACT}"), the particle gun's field configuration"
 cp "${RUN_DIR}/${SAMPLE}.steer" "${WORK}/${SAMPLE}.steer"
 
-stage simulation start "${EVENTS_PER_CHUNK} events, seed ${SEED}"
+stage simulation start "${EVENTS_PER_CHUNK} events, seed ${SEED}, ${OUTPUT_FORMAT} output"
 {
   date
   eic-info 2>/dev/null | head -5 || true
@@ -67,13 +74,15 @@ stage simulation start "${EVENTS_PER_CHUNK} events, seed ${SEED}"
     --filter.tracker 'edep0' \
     --numberOfEvents "${EVENTS_PER_CHUNK}" \
     --compactFile "${DETECTOR_COMPACT}" \
-    --outputFile "${FULL_TEMP}/${TASKNAME}.edm4hep.root" \
+    --outputFile "${FULL_FILE}" \
     --runType run \
     --enableGun \
+    "${NPSIM_FORMAT_ARGS[@]}" \
     --steeringFile "${WORK}/${SAMPLE}.steer"
-  ls -al "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
+  ls -al "${FULL_FILE}"
 } 2>&1 | tee "${LOG_TEMP}/${TASKNAME}.npsim.log" | tail -n 200
-[ -s "${FULL_TEMP}/${TASKNAME}.edm4hep.root" ] || { stage simulation fail "no FULL file"; exit 84; }
+[ -s "${FULL_FILE}" ] || { stage simulation fail "no FULL file"; exit 84; }
+check_output_format "${FULL_FILE}" || { stage simulation fail "FULL file is not ${OUTPUT_FORMAT}"; exit 84; }
 stage simulation ok
 
 stage reconstruction start
@@ -81,10 +90,12 @@ stage reconstruction start
   date
   monitor eicrecon eicrecon \
     -Pdd4hep:xml_files="${DETECTOR_COMPACT}" \
-    -Ppodio:output_file="${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root" \
+    -Ppodio:output_file="${RECO_FILE}" \
     -Pjana:warmup_timeout=0 -Pjana:timeout=0 \
-    "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
-  ls -al "${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root"
+    "${EICRECON_FORMAT_ARGS[@]}" \
+    "${FULL_FILE}"
+  ls -al "${RECO_FILE}"
 } 2>&1 | tee "${LOG_TEMP}/${TASKNAME}.eicrecon.log" | tail -n 200
-[ -s "${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root" ] || { stage reconstruction fail "no RECO file"; exit 85; }
+[ -s "${RECO_FILE}" ] || { stage reconstruction fail "no RECO file"; exit 85; }
+check_output_format "${RECO_FILE}" || { stage reconstruction fail "RECO file is not ${OUTPUT_FORMAT}"; exit 85; }
 stage reconstruction ok

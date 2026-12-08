@@ -25,6 +25,7 @@ RUN_DIR=${3:?run directory}
 WORK=${4:?work directory}
 source "${RUN_DIR}/run.env"
 HERE=$(dirname "$(realpath "$0")")
+source "${HERE}/output_format.sh"
 
 TASK=$(printf '%04d' "${CHUNK}")
 # Seed as run.sh: chunk + 1. The same seeds in both merger modes, so a chunk
@@ -46,6 +47,12 @@ STAGES_LOG=${LOG_TEMP}/${TASKNAME}.stages.log
 MERGED=${FULL_TEMP}/${TASKNAME}.hepmc3.tree.root
 [ "${GUN_OVERLAY:-0}" = 1 ] && SIGNAL_FILE=${WORK}/${TASKNAME}.gun.hepmc3.tree.root
 cd "${WORK}"
+# The FULL and RECO files are named relative to the work directory (the
+# current directory). An RNTuple file created under a path of 255 characters
+# or more cannot be read back (ROOT up to 6.42.00 aborts in RMiniFile, even
+# on a copy at a short path), and a long sample name under a scratch
+# directory reaches that: eicrecon then aborts on the FULL file.
+FULL_FILE=FULL/${TASKNAME}.${FULL_SUFFIX}; RECO_FILE=RECO/${TASKNAME}.${RECO_SUFFIX}
 
 CURRENT_STAGE=""
 stage() {
@@ -158,7 +165,7 @@ simreco() {
 
   # Simulation: run.sh's common and hepmc flags; the merged file is not
   # skipped, a plain file run skips to its block.
-  stage simulation start "${FRAMES} frames"
+  stage simulation start "${FRAMES} frames, ${OUTPUT_FORMAT} output"
   {
     date
     eic-info 2>/dev/null | head -5 || true
@@ -169,15 +176,17 @@ simreco() {
       --filter.tracker 'edep0' \
       --numberOfEvents "${FRAMES}" \
       --compactFile "${DETECTOR_COMPACT}" \
-      --outputFile "${FULL_TEMP}/${TASKNAME}.edm4hep.root" \
+      --outputFile "${FULL_FILE}" \
       --runType batch \
       --skipNEvents "${sim_skip}" \
       --hepmc3.useHepMC3 true \
       --physics.alternativeStableStatuses "${STABLE_STATUSES}" \
       --physics.alternativeDecayStatuses "${DECAY_STATUSES}" \
+      "${NPSIM_FORMAT_ARGS[@]}" \
       --inputFiles "${sim_input}"
-    ls -al "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
+    ls -al "${FULL_FILE}"
   } 2>&1 | tee "${LOG_TEMP}/${TASKNAME}.npsim.log" | tail -n 200
+  check_output_format "${FULL_FILE}" || { stage simulation fail "FULL file is not ${OUTPUT_FORMAT}"; exit 84; }
   stage simulation ok
 
   # Reconstruction: run.sh's eicrecon flags.
@@ -186,11 +195,13 @@ simreco() {
     date
     monitor eicrecon eicrecon \
       -Pdd4hep:xml_files="${DETECTOR_COMPACT}" \
-      -Ppodio:output_file="${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root" \
+      -Ppodio:output_file="${RECO_FILE}" \
       -Pjana:warmup_timeout=0 -Pjana:timeout=0 \
-      "${FULL_TEMP}/${TASKNAME}.edm4hep.root"
-    ls -al "${RECO_TEMP}/${TASKNAME}.eicrecon.edm4eic.root"
+      "${EICRECON_FORMAT_ARGS[@]}" \
+      "${FULL_FILE}"
+    ls -al "${RECO_FILE}"
   } 2>&1 | tee "${LOG_TEMP}/${TASKNAME}.eicrecon.log" | tail -n 200
+  check_output_format "${RECO_FILE}" || { stage reconstruction fail "RECO file is not ${OUTPUT_FORMAT}"; exit 85; }
   stage reconstruction ok
 }
 

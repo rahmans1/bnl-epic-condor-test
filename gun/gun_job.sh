@@ -9,10 +9,11 @@ CHUNK=$1
 RUN_DIR=$2
 source "${RUN_DIR}/run.env"
 HERE=$(dirname "$(realpath "$0")")
+source "$(dirname "${HERE}")/output_format.sh"
 TASKNAME=${SAMPLE}.$(printf '%04d' "${CHUNK}")
 echo "date: $(date)  host: $(hostname -f)  gun: ${SAMPLE}"
 
-RECO_OUT=${OUT_DIR}/RECO/${TASKNAME}.eicrecon.edm4eic.root
+RECO_OUT=${OUT_DIR}/RECO/${TASKNAME}.${RECO_SUFFIX}
 if [ -s "${RECO_OUT}" ] && [ "${OVERWRITE:-0}" != 1 ]; then
   echo "${RECO_OUT} exists; nothing to do (OVERWRITE=1 to redo)."
   exit 0
@@ -46,9 +47,9 @@ else
 fi
 
 mkdir -p "${OUT_DIR}/RECO"
-cp "${WORK}/RECO/${TASKNAME}.eicrecon.edm4eic.root" "${RECO_OUT}.part" && mv "${RECO_OUT}.part" "${RECO_OUT}" || exit 89
+cp "${WORK}/RECO/${TASKNAME}.${RECO_SUFFIX}" "${RECO_OUT}.part" && mv "${RECO_OUT}.part" "${RECO_OUT}" || exit 89
 if [ "${KEEP_FULL:-0}" = 1 ]; then
-  mkdir -p "${OUT_DIR}/FULL" && cp "${WORK}/FULL/${TASKNAME}.edm4hep.root" "${OUT_DIR}/FULL/" || exit 89
+  mkdir -p "${OUT_DIR}/FULL" && cp "${WORK}/FULL/${TASKNAME}.${FULL_SUFFIX}" "${OUT_DIR}/FULL/" || exit 89
 fi
 if [ "${KEEP_MERGED:-0}" = 1 ] && [ "${GUN_OVERLAY:-0}" = 1 ]; then
   mkdir -p "${OUT_DIR}/HEPMC" && cp "${WORK}/FULL/${TASKNAME}.hepmc3.tree.root" "${OUT_DIR}/HEPMC/" || exit 89

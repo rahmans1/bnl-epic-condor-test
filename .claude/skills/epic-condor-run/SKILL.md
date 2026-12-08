@@ -17,7 +17,7 @@ Many users want to run this themselves later. When they ask to be shown,
 taught, or given the commands or a script, or say "don't run anything":
 
 - **Don't execute anything:** no dry runs, no submissions. Write the exact commands in the order of sections 1-5 below (config edits, dry run, local test, full run, monitoring, output check), each with a one-line comment on what it does and what output to look for.
-- **Explain the flags they'll use** (`-c -B -M -C -p -e -n -s -o -d -F -H -m -R`), and where each result lands on disk.
+- **Explain the flags they'll use** (`-c -B -M -C -p -e -n -s -o -d -F -H -T -m -R`), and where each result lands on disk.
 - **Use their real values:** particle, energy, angles, config file name, absolute paths. Don't use placeholders where you know the value.
 - **Scripts:** if they ask for one, write it in the repo root (e.g. `run_<name>.sh`) with `set -euo pipefail`, the dry run first, and a comment block at the top. Don't run it unless they ask.
 

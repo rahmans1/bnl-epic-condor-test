@@ -107,6 +107,10 @@ the list of fills change. Write the new script in the analysis directory,
 not inside an example. Keep it to uproot, awkward and
 numpy, which every eic_xl image has.
 
+Read each column on its own (`t["MCParticles.PDG"].array()`), as the
+examples do: that works for RNTuple and TTree files alike, while
+`t.arrays([...])` returns nothing for the dotted names in an RNTuple file.
+
 Things that go wrong, all met in practice:
 
 - **Matching:** match a generated particle to a reconstructed one through `_ReconstructedChargedParticleAssociations_sim.index` and `_rec.index`. Low-Q2 tagger electrons are already in `ReconstructedChargedParticles`; Roman Pot and B0 protons are not.

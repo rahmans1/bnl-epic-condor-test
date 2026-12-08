@@ -229,7 +229,7 @@ A config is a sourced bash file. Keys:
 |---|---|
 | 82 | Overlay: the gun HepMC3 file was not written. |
 | 83 | No geometry file for the requested beams. |
-| 84 / 85 | Plain gun: npsim / eicrecon produced no output. |
+| 84 / 85 | npsim / eicrecon wrote a file that is not in the run's output format (any mode); plain gun: produced no output. |
 | 86 | The merger binary is missing from the image. |
 | 87 | The merged file is missing or has the wrong frame count; plain file: the local input file is missing. |
 | 89 | Copying the outputs back to GPFS failed. |
@@ -240,6 +240,7 @@ A config is a sourced bash file. Keys:
 |---|---|
 | `submit.sh` | Entry point. Writes the run directory and the `.sub` file, then calls `condor_submit`. A `MODE=gun` config is handed to `gun/submit_gun.sh`, a `MODE=file` config to `file/submit_file.sh`. |
 | `job.sh`, `bgmix_payload.sh` | Condor executable for the background-only and file modes, and its steps: `merge`, `simreco`, `extract` (benchmark), and `gunevgen` (overlay). |
+| `output_format.sh` | Sourced by both payloads: the npsim and eicrecon arguments for the run's `OUTPUT_FORMAT` (RNTuple or TTree), and the check of a written file's format. |
 | `gun/` | Gun mode. `submit_gun.sh`, `gun_job.sh`, `gun_payload.sh`, `steering.sh` (the swf-epicprod steering template), `gun_hepmc.py` (the gun as HepMC3, for the overlay), and `hepmc3_to_tree.cc` (ASCII to ROOT tree). |
 | `file/` | File mode: `submit_file.sh` (plain, or overlay with `-B`). It runs through `job.sh`. |
 | `mergers/` | The production merger adapters, copied unchanged from swf-epicprod `swf_epicprod/payload/mergers/` (3b8cef0). |
@@ -318,7 +319,20 @@ applies from its next start.
 Each run directory holds `run.env`, the `.sub` file, the Condor logs
 (`condor/`), `RECO/`, and `LOG/` (stage logs and prmon output, one tarball
 per chunk). With `-F` it also gets `FULL/` (edm4hep), and with `-H`,
-`HEPMC/` (merged frames). Where the run directory goes:
+`HEPMC/` (merged frames).
+
+The RECO and FULL files are written as RNTuple: npsim runs with
+`--outputConfig.useRNTuple true` and eicrecon with
+`-Ppodio:output_backend=rntuple`, and eicrecon reads the RNTuple FULL file.
+`-T` on any submit command writes TTree files instead. The choice is
+`OUTPUT_FORMAT` in `run.env` (`output_format.sh` turns it into the
+arguments), and each job checks the format of the files it wrote. RNTuple
+files are named `.edm4hep.rnt.root` and `.eicrecon.edm4eic.rnt.root`, TTree
+files `.edm4hep.root` and `.eicrecon.edm4eic.root`. A run directory keeps one format:
+extending a TTree run needs `-T`, and a directory written before the
+option existed counts as TTree.
+
+Where the run directory goes:
 
 - Background only: `out/<sample>/<merger>/`
 - Gun: `out/SINGLE/<particle>/<energy>/<min>to<max>deg/`, the same layout as production's EVGEN/SINGLE
@@ -333,7 +347,7 @@ size, image, merger, sources, steering). Use another `-o` for that.
 
 ## Background-only mode
 
-    ./submit.sh -c CONFIG -n CHUNKS [-f FRAMES] [-s FIRST] [-M hepmcmerger|timeframebuilder] [-C RELEASE] [-m MB] [-R MB] [-F] [-H] [-X] [-d]
+    ./submit.sh -c CONFIG -n CHUNKS [-f FRAMES] [-s FIRST] [-M hepmcmerger|timeframebuilder] [-C RELEASE] [-m MB] [-R MB] [-F] [-H] [-T] [-X] [-d]
 
 - **Merge:** the merger takes one signal and any number of backgrounds. The
   proton beam-gas row (status 6000) becomes the "signal" at its real rate.
@@ -352,7 +366,7 @@ size, image, merger, sources, steering). Use another `-o` for that.
 
 ## File mode (generator HepMC3)
 
-    ./submit.sh -c configs/<sample>.env [-n CHUNKS] [-e EVENTS] [-s FIRST] [-B configs/allbg_*.env] [-M hepmcmerger|timeframebuilder] [-C RELEASE] [-m MB] [-R MB] [-F] [-H] [-d]
+    ./submit.sh -c configs/<sample>.env [-n CHUNKS] [-e EVENTS] [-s FIRST] [-B configs/allbg_*.env] [-M hepmcmerger|timeframebuilder] [-C RELEASE] [-m MB] [-R MB] [-F] [-H] [-T] [-d]
 
 A config with `MODE=file` runs one generator file through npsim and
 eicrecon, as run.sh does with an EVGEN input. Example:
@@ -379,7 +393,7 @@ eicrecon, as run.sh does with an EVGEN input. Example:
 
 ## Gun mode
 
-    ./submit.sh -c configs/singles_*.env [-n CHUNKS] [-e EVENTS] [-p "PARTICLES"] [-s FIRST] [-C RELEASE] [-m MB] [-R MB] [-F] [-d]
+    ./submit.sh -c configs/singles_*.env [-n CHUNKS] [-e EVENTS] [-p "PARTICLES"] [-s FIRST] [-C RELEASE] [-m MB] [-R MB] [-F] [-T] [-d]
 
 - **Steering:** the swf-epicprod template, line for line (`evgen_generate.py`
   `gun_steering()`, angle-range branch, 5fddcb9). A `cos(theta)` gun between

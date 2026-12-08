@@ -4,7 +4,7 @@
 #   submit_hist.sh -a ANALYSIS_DIR -s HIST_SCRIPT [-n FILES_PER_JOB] [-C IMAGE] [-d] NAME=RECO_DIR [NAME=RECO_DIR ...]
 #
 # HIST_SCRIPT is called inside the container as  python3 HIST_SCRIPT OUT.npz RECO.root [RECO.root ...].
-# For each NAME every *.edm4eic.root under RECO_DIR is taken. Results: ANALYSIS_DIR/NAME/parts/*.npz.
+# For each NAME every *.edm4eic.root and *.edm4eic.rnt.root under RECO_DIR is taken. Results: ANALYSIS_DIR/NAME/parts/*.npz.
 # The script is copied to ANALYSIS_DIR/code, so editing the original does not change jobs in the queue.
 # -d writes the lists and the submit file without submitting. ANALYSIS_DIR must be on GPFS.
 set -euo pipefail
@@ -37,7 +37,7 @@ HDR
 for pair in "$@"; do
   name=${pair%%=*}; dir=${pair#*=}
   mkdir -p "$A/$name/lists" "$A/$name/parts"; find "$A/$name/lists" -type f -delete
-  find "$(realpath "$dir")" -name '*.edm4eic.root' | sort > "$A/$name/all.txt"
+  find "$(realpath "$dir")" \( -name '*.edm4eic.root' -o -name '*.edm4eic.rnt.root' \) | sort > "$A/$name/all.txt"
   [ -s "$A/$name/all.txt" ] || { echo "no RECO files under $dir"; exit 1; }
   split -l "$N" -d -a 3 "$A/$name/all.txt" "$A/$name/lists/l"
   for l in "$A/$name/lists"/*; do echo "$name, $(basename "$l")" >> "$SUB"; done

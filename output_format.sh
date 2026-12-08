@@ -1,21 +1,25 @@
-# Output format of the npsim (FULL) and eicrecon (RECO) files. Sourced by the
-# payloads (bgmix_payload.sh, gun/gun_payload.sh) after run.env.
+# Output format of the npsim (FULL) and eicrecon (RECO) files. Sourced after
+# run.env by the job scripts (job.sh, gun/gun_job.sh) and the payloads
+# (bgmix_payload.sh, gun/gun_payload.sh).
 #
 # OUTPUT_FORMAT (run.env, written by the submit scripts): rntuple or ttree.
 # A run directory written before the choice existed has none and stays TTree,
-# so its remaining chunks match the ones it already has. The file names are
-# the same in both formats.
+# so its remaining chunks match the ones it already has. RNTuple files carry
+# .rnt before .root (.edm4hep.rnt.root, .edm4eic.rnt.root), the ePIC naming.
 #
+#   FULL_SUFFIX, RECO_SUFFIX   what follows "<sample>.<chunk>." in the file names
 #   NPSIM_FORMAT_ARGS      extra npsim arguments
 #   EICRECON_FORMAT_ARGS   extra eicrecon arguments
 #   check_output_format FILE   exit 0 only if FILE's events are in OUTPUT_FORMAT
 OUTPUT_FORMAT=${OUTPUT_FORMAT:-ttree}
 case "${OUTPUT_FORMAT}" in
   rntuple)
+    FULL_SUFFIX=edm4hep.rnt.root; RECO_SUFFIX=eicrecon.edm4eic.rnt.root
     NPSIM_FORMAT_ARGS=(--outputConfig.useRNTuple true)
     EICRECON_FORMAT_ARGS=(-Ppodio:output_backend=rntuple)
     ;;
   ttree)
+    FULL_SUFFIX=edm4hep.root; RECO_SUFFIX=eicrecon.edm4eic.root
     NPSIM_FORMAT_ARGS=()
     EICRECON_FORMAT_ARGS=()
     ;;

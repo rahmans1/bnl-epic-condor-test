@@ -9,12 +9,13 @@ CHUNK=$1
 RUN_DIR=$2
 source "${RUN_DIR}/run.env"
 HERE=$(dirname "$(realpath "$0")")
+source "${HERE}/output_format.sh"
 TASKNAME=${SAMPLE}.$(printf '%04d' "${CHUNK}")
 if [ "${PLAIN:-0}" = 1 ]; then RUN_KIND="plain file (no merge)"; else RUN_KIND="merger ${MERGER}"; fi
 echo "date: $(date)  host: $(hostname -f)  ${RUN_KIND}  image: $(basename "${CONTAINER}")"
 
 # Outputs already there: a resubmitted chunk that finished has nothing to do.
-RECO_OUT=${OUT_DIR}/RECO/${TASKNAME}.eicrecon.edm4eic.root
+RECO_OUT=${OUT_DIR}/RECO/${TASKNAME}.${RECO_SUFFIX}
 BENCH_OUT=${OUT_DIR}/BENCH/${TASKNAME}.bench.npz
 if [ "${MERGE_ONLY:-0}" = 1 ]; then RECO_OUT=${BENCH_OUT}; fi
 if [ -s "${RECO_OUT}" ] && [ "${OVERWRITE:-0}" != 1 ]; then
@@ -59,9 +60,9 @@ run_in "${CONTAINER}" simreco || exit $?
 
 # Copy out: RECO always, FULL and the merged HepMC on request.
 mkdir -p "${OUT_DIR}/RECO"
-cp "${WORK}/RECO/${TASKNAME}.eicrecon.edm4eic.root" "${RECO_OUT}.part" && mv "${RECO_OUT}.part" "${RECO_OUT}" || exit 89
+cp "${WORK}/RECO/${TASKNAME}.${RECO_SUFFIX}" "${RECO_OUT}.part" && mv "${RECO_OUT}.part" "${RECO_OUT}" || exit 89
 if [ "${KEEP_FULL:-0}" = 1 ]; then
-  mkdir -p "${OUT_DIR}/FULL" && cp "${WORK}/FULL/${TASKNAME}.edm4hep.root" "${OUT_DIR}/FULL/" || exit 89
+  mkdir -p "${OUT_DIR}/FULL" && cp "${WORK}/FULL/${TASKNAME}.${FULL_SUFFIX}" "${OUT_DIR}/FULL/" || exit 89
 fi
 if [ "${KEEP_MERGED:-0}" = 1 ]; then
   mkdir -p "${OUT_DIR}/HEPMC" && cp "${WORK}/FULL/${TASKNAME}.hepmc3.tree.root" "${OUT_DIR}/HEPMC/" || exit 89

@@ -52,7 +52,7 @@ cd "${WORK}"
 # or more cannot be read back (ROOT up to 6.42.00 aborts in RMiniFile, even
 # on a copy at a short path), and a long sample name under a scratch
 # directory reaches that: eicrecon then aborts on the FULL file.
-FULL_FILE=FULL/${TASKNAME}.edm4hep.root; RECO_FILE=RECO/${TASKNAME}.eicrecon.edm4eic.root
+FULL_FILE=FULL/${TASKNAME}.${FULL_SUFFIX}; RECO_FILE=RECO/${TASKNAME}.${RECO_SUFFIX}
 
 CURRENT_STAGE=""
 stage() {

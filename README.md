@@ -326,8 +326,9 @@ The RECO and FULL files are written as RNTuple: npsim runs with
 `-Ppodio:output_backend=rntuple`, and eicrecon reads the RNTuple FULL file.
 `-T` on any submit command writes TTree files instead. The choice is
 `OUTPUT_FORMAT` in `run.env` (`output_format.sh` turns it into the
-arguments), the file names are the same in both formats, and each job
-checks the format of the files it wrote. A run directory keeps one format:
+arguments), and each job checks the format of the files it wrote. RNTuple
+files are named `.edm4hep.rnt.root` and `.eicrecon.edm4eic.rnt.root`, TTree
+files `.edm4hep.root` and `.eicrecon.edm4eic.root`. A run directory keeps one format:
 extending a TTree run needs `-T`, and a directory written before the
 option existed counts as TTree.
 

@@ -18,6 +18,7 @@
 #   -R MB     memory cap for automatic retries (x2 per OOM)      [12000]
 #   -F        keep the FULL (edm4hep) files too
 #   -H        overlay: keep the merged HepMC files too
+#   -T        write TTree files instead of RNTuple (for a release without RNTuple output)
 #   -d        dry run: write the run directory and .sub, do not submit
 #
 # As run.sh with an EVGEN input: chunk c reads events c*N .. c*N+N-1 of the
@@ -41,16 +42,16 @@ HERE=$(dirname "$(realpath "$0")")
 TOP=$(dirname "${HERE}")
 
 CONFIG="" NJOBS="" FIRST=0 OUT_BASE=${TOP}/out MEM=6000 MEM_MAX=12000 KEEP_FULL=0 KEEP_MERGED=0 DRY=0
-EPC="" BGCONFIG="" MERGER="" RELEASE="" OUT_SET=0
-while getopts "c:n:s:e:B:M:C:o:m:R:FHd" opt; do
+EPC="" BGCONFIG="" MERGER="" RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple
+while getopts "c:n:s:e:B:M:C:o:m:R:FHTd" opt; do
   case $opt in
     c) CONFIG=$OPTARG ;; n) NJOBS=$OPTARG ;; s) FIRST=$OPTARG ;; e) EPC=$OPTARG ;;
     B) BGCONFIG=$OPTARG ;; M) MERGER=$OPTARG ;;
-    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; d) DRY=1 ;;
-    *) sed -n '2,38p' "$0"; exit 2 ;;
+    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; d) DRY=1 ;;
+    *) sed -n '2,39p' "$0"; exit 2 ;;
   esac
 done
-[ -n "${CONFIG}" ] || { sed -n '2,38p' "$0"; exit 2; }
+[ -n "${CONFIG}" ] || { sed -n '2,39p' "$0"; exit 2; }
 CONFIG=$(realpath "${CONFIG}")
 source "${CONFIG}"
 [ "${MODE:-}" = file ] || { echo "${CONFIG} does not set MODE=file"; exit 2; }
@@ -125,6 +126,9 @@ if [ -f "${OUT_DIR}/run.env" ]; then
     old=$(sed -n "s/^${k}=//p" "${OUT_DIR}/run.env")
     [ "${old}" = "${!k:-}" ] || { echo "${OUT_DIR} was set up with ${k}=${old}, not ${!k:-}; use another -o"; exit 1; }
   done
+  # The format too: a directory written before the choice existed is TTree.
+  old=$(sed -n "s/^OUTPUT_FORMAT=//p" "${OUT_DIR}/run.env")
+  [ "${old:-ttree}" = "${OUTPUT_FORMAT}" ] || { echo "${OUT_DIR} holds ${old:-ttree} files, not ${OUTPUT_FORMAT}; add -T to keep TTree, or use another -o"; exit 1; }
 fi
 if [ "${PLAIN}" = 1 ]; then echo '[]' > "${OUT_DIR}/backgrounds.json"; else cp "${SOURCES}" "${OUT_DIR}/backgrounds.json"; fi
 cat > "${OUT_DIR}/run.env" <<ENV
@@ -153,6 +157,7 @@ SIGNAL_BLOCK=${FRAMES}
 OUT_DIR=${OUT_DIR}
 KEEP_FULL=${KEEP_FULL}
 KEEP_MERGED=${KEEP_MERGED}
+OUTPUT_FORMAT=${OUTPUT_FORMAT}
 MERGE_ONLY=0
 ENV
 

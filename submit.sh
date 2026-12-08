@@ -17,6 +17,7 @@
 #   -R MB     memory cap for automatic retries (x2 per OOM)      [12000]
 #   -F        keep the FULL (edm4hep) files too
 #   -H        keep the merged HepMC files too
+#   -T        write TTree files instead of RNTuple (for a release without RNTuple output)
 #   -X        merge-only benchmark: merge, then bench/extract.py's summary to
 #             BENCH/ instead of simulation (bench/README.md); the run goes to
 #             DIR/<SAMPLE>/bench-<MERGER>
@@ -45,16 +46,16 @@ for ((i = 1; i <= $#; i++)); do
 done
 
 CONFIG="" NJOBS="" FRAMES=100 FIRST=0 OUT_BASE=${HERE}/out MEM=6000 MEM_MAX=12000
-KEEP_FULL=0 KEEP_MERGED=0 DRY=0 MERGER=hepmcmerger MERGE_ONLY=0 RELEASE="" OUT_SET=0
-while getopts "c:n:f:s:M:C:o:m:R:FHXd" opt; do
+KEEP_FULL=0 KEEP_MERGED=0 DRY=0 MERGER=hepmcmerger MERGE_ONLY=0 RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple
+while getopts "c:n:f:s:M:C:o:m:R:FHTXd" opt; do
   case $opt in
     c) CONFIG=$OPTARG ;; n) NJOBS=$OPTARG ;; f) FRAMES=$OPTARG ;;
     s) FIRST=$OPTARG ;; M) MERGER=$OPTARG ;; C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;;
-    F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; X) MERGE_ONLY=1 ;; d) DRY=1 ;;
-    *) sed -n '2,34p' "$0"; exit 2 ;;
+    F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; X) MERGE_ONLY=1 ;; d) DRY=1 ;;
+    *) sed -n '2,35p' "$0"; exit 2 ;;
   esac
 done
-[ -n "${CONFIG}" ] && [ -n "${NJOBS}" ] || { sed -n '2,34p' "$0"; exit 2; }
+[ -n "${CONFIG}" ] && [ -n "${NJOBS}" ] || { sed -n '2,35p' "$0"; exit 2; }
 CONFIG=$(realpath "${CONFIG}")
 source "${CONFIG}"
 cd "${HERE}"
@@ -113,6 +114,9 @@ if [ -f "${OUT_DIR}/run.env" ]; then
     new=${!k:-}
     [ "${old}" = "${new}" ] || { echo "${OUT_DIR} was set up with ${k}=${old}, not ${new}; use another -o"; exit 1; }
   done
+  # The format too: a directory written before the choice existed is TTree.
+  old=$(sed -n "s/^OUTPUT_FORMAT=//p" "${OUT_DIR}/run.env")
+  [ "${old:-ttree}" = "${OUTPUT_FORMAT}" ] || { echo "${OUT_DIR} holds ${old:-ttree} files, not ${OUTPUT_FORMAT}; add -T to keep TTree, or use another -o"; exit 1; }
 fi
 jq --argjson st "${SIGNAL_ROW_STATUS}" '[.[] | select(.status != $st)]' "${SOURCES}" > "${OUT_DIR}/backgrounds.json"
 cat > "${OUT_DIR}/run.env" <<EOF
@@ -135,6 +139,7 @@ SIGNAL_BLOCK=${SIGNAL_BLOCK}
 OUT_DIR=${OUT_DIR}
 KEEP_FULL=${KEEP_FULL}
 KEEP_MERGED=${KEEP_MERGED}
+OUTPUT_FORMAT=${OUTPUT_FORMAT}
 MERGE_ONLY=${MERGE_ONLY}
 MERGER_PATH=${MERGER_PATH:-}
 EOF

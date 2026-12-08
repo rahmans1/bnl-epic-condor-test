@@ -19,9 +19,11 @@ nmax = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 t = uproot.open(path)['events']
 br = ['MCParticles.PDG', 'MCParticles.generatorStatus', 'MCParticles.time'] + \
      [f'MCParticles.momentum.{c}' for c in 'xyz']
-a = t.arrays(br, entry_stop=nmax)
+# One column at a time: this reads both formats. In an RNTuple file uproot
+# finds 'MCParticles.PDG' by name but arrays() does not take the dotted name.
+a = {b: t[b].array(entry_stop=nmax) for b in br}
 print(f'{path}: {t.num_entries} events (showing {min(nmax, t.num_entries)})')
-for i in range(len(a)):
+for i in range(len(a[br[0]])):
     st = np.asarray(a['MCParticles.generatorStatus'][i])
     g = st == 1
     px, py, pz = (np.asarray(a[f'MCParticles.momentum.{c}'][i][g]) for c in 'xyz')

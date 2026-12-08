@@ -66,15 +66,16 @@ def one(path):
 
     t = uproot.open(path)["events"]
     n = t.num_entries
-    a = t.arrays(["MCParticles.PDG", "MCParticles.generatorStatus", "MCParticles.mass",
-                  "MCParticles.momentum.x", "MCParticles.momentum.y", "MCParticles.momentum.z",
-                  "MCParticles.daughters_begin", "MCParticles.daughters_end", "_MCParticles_daughters.index",
-                  "ReconstructedChargedParticles.momentum.x", "ReconstructedChargedParticles.momentum.y",
-                  "ReconstructedChargedParticles.momentum.z", "ReconstructedChargedParticles.PDG",
-                  "_ReconstructedChargedParticleAssociations_rec.index", "_ReconstructedChargedParticleAssociations_sim.index",
-                  "ForwardRomanPotRecLabFrameParticles.momentum.x", "ForwardRomanPotRecLabFrameParticles.momentum.y",
-                  "ForwardRomanPotRecLabFrameParticles.momentum.z",
-                  "B0TrackerCKFTrackParameters.theta", "B0TrackerCKFTrackParameters.phi", "B0TrackerCKFTrackParameters.qOverP"])
+    # One column at a time: arrays() does not take the dotted names in an RNTuple file.
+    a = {b: t[b].array() for b in ["MCParticles.PDG", "MCParticles.generatorStatus", "MCParticles.mass",
+                               "MCParticles.momentum.x", "MCParticles.momentum.y", "MCParticles.momentum.z",
+                               "MCParticles.daughters_begin", "MCParticles.daughters_end", "_MCParticles_daughters.index",
+                               "ReconstructedChargedParticles.momentum.x", "ReconstructedChargedParticles.momentum.y",
+                               "ReconstructedChargedParticles.momentum.z", "ReconstructedChargedParticles.PDG",
+                               "_ReconstructedChargedParticleAssociations_rec.index", "_ReconstructedChargedParticleAssociations_sim.index",
+                               "ForwardRomanPotRecLabFrameParticles.momentum.x", "ForwardRomanPotRecLabFrameParticles.momentum.y",
+                               "ForwardRomanPotRecLabFrameParticles.momentum.z",
+                               "B0TrackerCKFTrackParameters.theta", "B0TrackerCKFTrackParameters.phi", "B0TrackerCKFTrackParameters.qOverP"]}
     pdg, st = a["MCParticles.PDG"], a["MCParticles.generatorStatus"]
     idx = ak.local_index(pdg)
     def pick(mask, k=0):

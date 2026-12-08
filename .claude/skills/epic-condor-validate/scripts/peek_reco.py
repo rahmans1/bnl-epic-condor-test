@@ -14,7 +14,8 @@ path = sys.argv[1]; nev = int(sys.argv[2]) if len(sys.argv) > 2 else 500
 t = uproot.open(path)["events"]
 keys = set(t.keys(recursive=False))
 print("events", t.num_entries)
-a = t.arrays(["MCParticles.PDG", "MCParticles.generatorStatus", "MCParticles.mass"] + ["MCParticles.momentum." + c for c in "xyz"], entry_stop=nev)
+# One column at a time: arrays() does not take the dotted names in an RNTuple file.
+a = {b: t[b].array(entry_stop=nev) for b in ["MCParticles.PDG", "MCParticles.generatorStatus", "MCParticles.mass"] + ["MCParticles.momentum." + c for c in "xyz"]}
 pdg, st = a["MCParticles.PDG"], a["MCParticles.generatorStatus"]
 c = collections.Counter(tuple(sorted(int(p) for p in ev)) for ev in pdg[st == 1].tolist())
 print("\ngenerator-level final states (status 1), most common first:")
@@ -36,7 +37,8 @@ want = [k for k in sorted(keys) if not k.startswith("_") and any(s in k for s in
     "TaggerTrackerReconstructedParticles", "ReconstructedJets", "Clusters", "CentralTrackVertices")) and "Association" not in k and "Link" not in k and "Truth" not in k]
 print("\nfraction of events with at least one entry:")
 for k in want:
-    b = [x for x in t[k].keys() if not x.endswith("]")][:1]
+    # Member names come with the collection prefix in a TTree file and without it in an RNTuple file.
+    b = [x if x.startswith(k + ".") else k + "." + x for x in t[k].keys() if not x.endswith("]")][:1]
     if not b: continue
     try: n = ak.num(t[b[0]].array(entry_stop=nev))
     except Exception: continue

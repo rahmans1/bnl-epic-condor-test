@@ -1,6 +1,6 @@
 #!/bin/bash
-# Submit particle-gun singles to BNL SDCC HTCondor. submit.sh calls this
-# script when the config sets MODE=gun.
+# Submit particle-gun singles to BNL SDCC HTCondor, or to SLURM on Grex
+# (site.sh). submit.sh calls this script when the config sets MODE=gun.
 #
 #   ./submit.sh -c configs/singles_20GeV_1to4deg.env [options]
 #
@@ -16,10 +16,11 @@
 #   -o DIR    output base                                         [./out]   
 #   -m MB     initial request_memory              [plain gun 3500, overlay 6000]
 #   -R MB     memory cap for automatic retries (x2 per OOM)      [12000]
+#   -t TIME   SLURM wall-time limit per job (Grex; ignored by Condor) [24:00:00]
 #   -F        keep the FULL (edm4hep) files too
 #   -H        overlay: keep the merged HepMC files too
 #   -T        write TTree files instead of RNTuple (for a release without RNTuple output)
-#   -d        dry run: write the run directories and .sub files, do not submit
+#   -d        dry run: write the run directories and .sub/.sbatch files, do not submit
 #
 # Plain gun: each particle gets its own run directory, laid out like
 # production's EVGEN/SINGLE tree: OUT/SINGLE/<particle>/<energy>/<min>to<max>deg/.
@@ -37,24 +38,26 @@
 # (its memory fix, README) unless MERGER_PATH is set.
 #
 # A run directory holds run.env, the steering (or backgrounds.json), the
-# .sub file and the Condor logs; RECO/ and LOG/ fill as chunks finish. A
-# chunk whose RECO file exists exits at once, so resubmitting is safe. A run
-# directory refuses to be extended with a different configuration.
+# .sub file and the Condor logs in condor/ (Grex: .sbatch and slurm/);
+# RECO/ and LOG/ fill as chunks finish. A chunk whose RECO file exists
+# exits at once, so resubmitting is safe. A run directory refuses to be
+# extended with a different configuration.
 set -euo pipefail
 HERE=$(dirname "$(realpath "$0")")
 TOP=$(dirname "${HERE}")
+source "${TOP}/site.sh"
 
 CONFIG="" NJOBS="" FIRST=0 OUT_BASE=${TOP}/out MEM="" MEM_MAX=12000 KEEP_FULL=0 KEEP_MERGED=0 DRY=0
-EPC="" PARTS="" BGCONFIG="" MERGER=hepmcmerger RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple
-while getopts "c:n:s:e:p:B:M:C:o:m:R:FHTd" opt; do
+EPC="" PARTS="" BGCONFIG="" MERGER=hepmcmerger RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple WALL=24:00:00
+while getopts "c:n:s:e:p:B:M:C:o:m:R:t:FHTd" opt; do
   case $opt in
     c) CONFIG=$OPTARG ;; n) NJOBS=$OPTARG ;; s) FIRST=$OPTARG ;; e) EPC=$OPTARG ;;
     p) PARTS=$OPTARG ;; B) BGCONFIG=$OPTARG ;; M) MERGER=$OPTARG ;;
-    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; d) DRY=1 ;;
-    *) sed -n '2,42p' "$0"; exit 2 ;;
+    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; t) WALL=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; d) DRY=1 ;;
+    *) sed -n '2,44p' "$0"; exit 2 ;;
   esac
 done
-[ -n "${CONFIG}" ] || { sed -n '2,42p' "$0"; exit 2; }
+[ -n "${CONFIG}" ] || { sed -n '2,44p' "$0"; exit 2; }
 CONFIG=$(realpath "${CONFIG}")
 source "${CONFIG}"
 [ "${MODE:-}" = gun ] || { echo "${CONFIG} does not set MODE=gun"; exit 2; }
@@ -107,7 +110,7 @@ fi
 [ -n "${NJOBS}" ] || NJOBS=$(( (GUN_EVENTS + EVENTS_PER_CHUNK - 1) / EVENTS_PER_CHUNK ))
 LAST=$((FIRST + NJOBS - 1))
 COMPACT=/opt/detector/epic-${DETECTOR_VERSION}/share/epic/${DETECTOR_CONFIG}_${EBEAM}x${PBEAM}.xml
-apptainer exec "${CONTAINER}" test -f "${COMPACT}" || { echo "no geometry ${COMPACT} in ${CONTAINER}"; exit 1; }
+cexec "${CONTAINER}" test -f "${COMPACT}" || { echo "no geometry ${COMPACT} in ${CONTAINER}"; exit 1; }
 
 # Run-directory identity: a directory is one configuration.
 check_same() {
@@ -127,7 +130,7 @@ for P in ${PARTS}; do
   STEER_NEW=$(bash "${HERE}/steering.sh" "${P}" "${GUN_ENERGY}" "${GUN_THETA_MIN}" "${GUN_THETA_MAX}")
   if [ "${GUN_OVERLAY}" = 1 ]; then
     OUT_DIR=$(realpath -m "${OUT_BASE}/SINGLE_BG/${BG_SAMPLE}/${MERGER}/${P}/${ENERGY_LABEL}/${VARIANT}")
-    mkdir -p "${OUT_DIR}/condor"
+    mkdir -p "${OUT_DIR}"
     GUN_PARTICLE=${P} GUN_ENERGY_GEV=$(awk "BEGIN{print ${GUN_ENERGY//GeV/1}}")
     FRAMES=${EVENTS_PER_CHUNK}
     check_same "${OUT_DIR}" FRAMES CONTAINER MERGER MERGER_CONTAINER MERGER_PATH SOURCES GUN_ENERGY_GEV GUN_THETA_MIN GUN_THETA_MAX
@@ -165,7 +168,7 @@ MERGE_ONLY=0
 ENV
   else
     OUT_DIR=$(realpath -m "${OUT_BASE}/SINGLE/${P}/${ENERGY_LABEL}/${VARIANT}")
-    mkdir -p "${OUT_DIR}/condor"
+    mkdir -p "${OUT_DIR}"
     check_same "${OUT_DIR}" EVENTS_PER_CHUNK CONTAINER DETECTOR_VERSION DETECTOR_CONFIG EBEAM PBEAM
     if [ -f "${OUT_DIR}/${STEM}.steer" ] && [ "$(cat "${OUT_DIR}/${STEM}.steer")" != "${STEER_NEW}" ]; then
       echo "${OUT_DIR} has a different steering; use another -o"; exit 1
@@ -185,29 +188,7 @@ KEEP_FULL=${KEEP_FULL}
 OUTPUT_FORMAT=${OUTPUT_FORMAT}
 ENV
   fi
-  SUB=${OUT_DIR}/condor/${STEM}.${FIRST}-${LAST}.sub
-  cat > "${SUB}" <<SUBF
-universe         = vanilla
-executable       = ${HERE}/gun_job.sh
-arguments        = \$(chunk) ${OUT_DIR}
-accounting_group = group_eic
-request_memory   = ${MEM} MB
-# Memory escalation: a job killed for exceeding its memory goes back to the
-# queue with twice the request, up to ${MEM_MAX} MB (HTCondor
-# retry_request_memory; SDCC enforces hard cgroup limits). After 4 starts a
-# job is held instead of looping.
-retry_request_memory = min({RequestMemory * 2, ${MEM_MAX}})
-periodic_hold    = (NumJobStarts >= 4) && (JobStatus == 1)
-periodic_hold_reason = "held after 4 starts: memory retries up to ${MEM_MAX} MB exhausted, or repeated eviction"
-request_cpus     = 1
-request_disk     = 20 GB
-getenv           = False
-output           = ${OUT_DIR}/condor/\$(chunk).out
-error            = ${OUT_DIR}/condor/\$(chunk).err
-log              = ${OUT_DIR}/condor/${STEM}.log
-batch_name       = ${STEM}${GUN_OVERLAY:+$([ "${GUN_OVERLAY}" = 1 ] && echo ".bg-${MERGER}")}
-queue chunk from seq ${FIRST} ${LAST} |
-SUBF
+  BATCH=${STEM}; [ "${GUN_OVERLAY}" = 1 ] && BATCH=${STEM}.bg-${MERGER}
   HASH=$(printf '%s' "${STEM}" | sha256sum | cut -c1-7)
   echo "gun      ${STEM}: ${GUN_ENERGY} ${P}, cos(theta) ${GUN_THETA_MIN}-${GUN_THETA_MAX} deg"
   echo "chunks   ${FIRST}-${LAST} x ${EVENTS_PER_CHUNK} events ($((NJOBS * EVENTS_PER_CHUNK)) events), seeds $(( (16#${HASH} * 10000 + FIRST + 1) % 2147483647 ))..$(( (16#${HASH} * 10000 + LAST + 1) % 2147483647 ))"
@@ -217,6 +198,5 @@ SUBF
   fi
   echo "geometry ${DETECTOR_CONFIG}_${EBEAM}x${PBEAM}.xml, $(basename "${CONTAINER}")"
   echo "output   ${OUT_DIR}"
-  echo "sub      ${SUB}"
-  if [ "${DRY}" = 1 ]; then echo "dry run: not submitted"; else condor_submit "${SUB}"; fi
+  submit_chunks "${HERE}/gun_job.sh" "${OUT_DIR}" "${STEM}" "${BATCH}" "${FIRST}" "${LAST}" "${MEM}" "${MEM_MAX}" "${WALL}" "${DRY}"
 done

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Submit background-only mixed runs to BNL SDCC HTCondor. A config with
+# Submit background-only mixed runs to BNL SDCC HTCondor, or to SLURM on
+# Grex (site.sh picks the site; EPIC_SITE=sdcc|grex overrides). A config with
 # MODE=gun runs particle-gun singles instead (gun/submit_gun.sh), and one
 # with MODE=file a generator HepMC3 file, plain or with -B background
 # overlay (file/submit_file.sh).
@@ -7,7 +8,7 @@
 #   ./submit.sh -c configs/allbg_10x275_gold10um.env -n 100 -f 100 [options]
 #
 #   -c FILE   sample configuration (configs/*.env)
-#   -n N      number of chunks (Condor jobs)                     [required]
+#   -n N      number of chunks (batch jobs)                      [required]
 #   -f N      frames (2 us time slices) per chunk                [100]
 #   -s N      first chunk index (to extend a run)                [0]
 #   -M NAME   merger: hepmcmerger or timeframebuilder            [hepmcmerger]
@@ -15,13 +16,14 @@
 #   -o DIR    output base; the run goes to DIR/<SAMPLE>/<MERGER> [./out]
 #   -m MB     initial request_memory                             [6000]
 #   -R MB     memory cap for automatic retries (x2 per OOM)      [12000]
+#   -t TIME   SLURM wall-time limit per job (Grex; ignored by Condor) [24:00:00]
 #   -F        keep the FULL (edm4hep) files too
 #   -H        keep the merged HepMC files too
 #   -T        write TTree files instead of RNTuple (for a release without RNTuple output)
 #   -X        merge-only benchmark: merge, then bench/extract.py's summary to
 #             BENCH/ instead of simulation (bench/README.md); the run goes to
 #             DIR/<SAMPLE>/bench-<MERGER>
-#   -d        dry run: write the run directory and .sub, do not submit
+#   -d        dry run: write the run directory and .sub/.sbatch, do not submit
 #
 # Every step (merge, simulation, reconstruction) runs in the config's one
 # CONTAINER, the latest eic_xl release. Both merger modes use the same seeds,
@@ -30,11 +32,13 @@
 # MERGER_PATH, from the config or the environment, puts a directory first on
 # PATH for the merge step (a locally built merger, e.g. tfb-patched/build).
 #
-# The run directory (OUT/<SAMPLE>/<MERGER>) holds run.env, backgrounds.json, the .sub
-# file and the Condor logs; RECO/, LOG/ (and FULL/, HEPMC/) fill as chunks end.
+# The run directory (OUT/<SAMPLE>/<MERGER>) holds run.env, backgrounds.json,
+# and the .sub file and Condor logs in condor/ (Grex: the .sbatch file and
+# SLURM logs in slurm/); RECO/, LOG/ (and FULL/, HEPMC/) fill as chunks end.
 # A chunk whose RECO file exists exits at once, so resubmitting is safe.
 set -euo pipefail
 HERE=$(dirname "$(realpath "$0")")
+source "${HERE}/site.sh"
 
 # A config with MODE=gun is a particle-gun run: gun/submit_gun.sh takes it,
 # with its own options (gun/submit_gun.sh, header).
@@ -46,16 +50,16 @@ for ((i = 1; i <= $#; i++)); do
 done
 
 CONFIG="" NJOBS="" FRAMES=100 FIRST=0 OUT_BASE=${HERE}/out MEM=6000 MEM_MAX=12000
-KEEP_FULL=0 KEEP_MERGED=0 DRY=0 MERGER=hepmcmerger MERGE_ONLY=0 RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple
-while getopts "c:n:f:s:M:C:o:m:R:FHTXd" opt; do
+KEEP_FULL=0 KEEP_MERGED=0 DRY=0 MERGER=hepmcmerger MERGE_ONLY=0 RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple WALL=24:00:00
+while getopts "c:n:f:s:M:C:o:m:R:t:FHTXd" opt; do
   case $opt in
     c) CONFIG=$OPTARG ;; n) NJOBS=$OPTARG ;; f) FRAMES=$OPTARG ;;
-    s) FIRST=$OPTARG ;; M) MERGER=$OPTARG ;; C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;;
+    s) FIRST=$OPTARG ;; M) MERGER=$OPTARG ;; C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; t) WALL=$OPTARG ;;
     F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; X) MERGE_ONLY=1 ;; d) DRY=1 ;;
-    *) sed -n '2,35p' "$0"; exit 2 ;;
+    *) sed -n '2,38p' "$0"; exit 2 ;;
   esac
 done
-[ -n "${CONFIG}" ] && [ -n "${NJOBS}" ] || { sed -n '2,35p' "$0"; exit 2; }
+[ -n "${CONFIG}" ] && [ -n "${NJOBS}" ] || { sed -n '2,38p' "$0"; exit 2; }
 CONFIG=$(realpath "${CONFIG}")
 source "${CONFIG}"
 cd "${HERE}"
@@ -106,7 +110,7 @@ fi
 RUN_NAME=${MERGER}
 [ "${MERGE_ONLY}" = 1 ] && RUN_NAME=bench-${MERGER}
 OUT_DIR=$(realpath -m "${OUT_BASE}/${SAMPLE}/${RUN_NAME}")
-mkdir -p "${OUT_DIR}/condor"
+mkdir -p "${OUT_DIR}"
 # A run directory is one configuration: refuse to extend it with another.
 if [ -f "${OUT_DIR}/run.env" ]; then
   for k in FRAMES SIGNAL_BLOCK CONTAINER SOURCES MERGER MERGER_CONTAINER MERGE_ONLY MERGER_PATH; do
@@ -144,30 +148,6 @@ MERGE_ONLY=${MERGE_ONLY}
 MERGER_PATH=${MERGER_PATH:-}
 EOF
 
-SUB=${OUT_DIR}/condor/${SAMPLE}.${FIRST}-${LAST}.sub
-cat > "${SUB}" <<EOF
-universe         = vanilla
-executable       = ${HERE}/job.sh
-arguments        = \$(chunk) ${OUT_DIR}
-accounting_group = group_eic
-request_memory   = ${MEM} MB
-# Memory escalation: a job killed for exceeding its memory goes back to the
-# queue with twice the request, up to ${MEM_MAX} MB (HTCondor
-# retry_request_memory; SDCC enforces hard cgroup limits). After 4 starts a
-# job is held instead of looping.
-retry_request_memory = min({RequestMemory * 2, ${MEM_MAX}})
-periodic_hold    = (NumJobStarts >= 4) && (JobStatus == 1)
-periodic_hold_reason = "held after 4 starts: memory retries up to ${MEM_MAX} MB exhausted, or repeated eviction"
-request_cpus     = 1
-request_disk     = 20 GB
-getenv           = False
-output           = ${OUT_DIR}/condor/\$(chunk).out
-error            = ${OUT_DIR}/condor/\$(chunk).err
-log              = ${OUT_DIR}/condor/${SAMPLE}.log
-batch_name       = ${SAMPLE}.${RUN_NAME}
-queue chunk from seq ${FIRST} ${LAST} |
-EOF
-
 echo "sample   ${SAMPLE}"
 echo "merger   ${MERGER} in $(basename "${MERGER_CONTAINER}"); sim/reco in $(basename "${CONTAINER}")"
 echo "chunks   ${FIRST}-${LAST} x ${FRAMES} frames ($((NJOBS * FRAMES)) frames, $(awk "BEGIN{print ${NJOBS}*${FRAMES}*${INTEGRATION_WINDOW}*1e-6}") ms of beam)"
@@ -175,9 +155,4 @@ echo "signal   $(basename "${SIGNAL_FILE}") at ${SIGNAL_FREQ} kHz, status ${SIGN
 jq -r '.[] | "bg       \(.file | split("/")[-1]) at \(.freq) kHz, status \(.status)"' "${OUT_DIR}/backgrounds.json"
 [ -n "${MERGER_PATH:-}" ] && echo "path     ${MERGER_PATH} first on PATH for the merge"
 echo "output   ${OUT_DIR}"
-echo "sub      ${SUB}"
-if [ "${DRY}" = 1 ]; then
-  echo "dry run: not submitted"
-else
-  condor_submit "${SUB}"
-fi
+submit_chunks "${HERE}/job.sh" "${OUT_DIR}" "${SAMPLE}" "${SAMPLE}.${RUN_NAME}" "${FIRST}" "${LAST}" "${MEM}" "${MEM_MAX}" "${WALL}" "${DRY}"

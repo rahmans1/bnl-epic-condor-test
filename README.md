@@ -1,8 +1,10 @@
 # bnl-epic-condor-test
 
 ePIC simulation and reconstruction as local HTCondor jobs on BNL SDCC
-(`group_eic`). The jobs skip PanDA and Rucio: inputs stream from the JLab
-OSDF door, and outputs land on GPFS. The steps follow the epicprod payload
+(`group_eic`), or as SLURM jobs on Grex (University of Manitoba; see
+[Running on Grex (SLURM)](#running-on-grex-slurm)). The jobs skip PanDA
+and Rucio: inputs stream from the JLab OSDF door, and outputs land on GPFS
+(Grex: `/project`). The steps follow the epicprod payload
 (swf-epicprod `swf_epicprod/payload/run.sh`).
 
 There are five modes, and each one is picked by the config and `-B`:
@@ -112,6 +114,39 @@ read the scripts from where they sit and mount only `/gpfs02`:
 `./submit.sh -c <bg config>` with no other arguments prints the options of
 background-only mode. `gun/submit_gun.sh` and `file/submit_file.sh` with no
 arguments print the gun and file options.
+
+## Running on Grex (SLURM)
+
+The same commands work on Grex (`yak.hpc.umanitoba.ca`), with the repo
+under `/project` (not `/home`). `site.sh` detects the site:
+`condor_submit` on PATH means SDCC, otherwise `sbatch` means Grex.
+`EPIC_SITE=sdcc|grex` overrides the detection. On SDCC nothing changes,
+and the `.sub` files are byte-identical to before.
+
+    cd /project/<group>/<you>/bnl-epic-condor-test
+    ./submit.sh -c configs/singles_20GeV_1to4deg.env -p pi+ -e 3 -n 1 -o test-out -t 01:00:00
+    tools/status.sh test-out
+
+What differs on Grex:
+
+| | SDCC (Condor) | Grex (SLURM) |
+|---|---|---|
+| Batch file | `condor/<stem>.<first>-<last>.sub`, one job per chunk | `slurm/<stem>.<first>-<last>.sbatch`, submitted as job arrays of at most 2000 tasks (Grex's `MaxArraySize`); task *i* runs chunk `BASE + i` |
+| Account, partitions | `group_eic` | `EPIC_SLURM_ACCOUNT` [`def-wdconinc`], `EPIC_SLURM_PARTITION` [`skylake,genoa,largemem`; Grex adds the preemptible `genoacpu-b`] |
+| Wall time | none | `-t HH:MM:SS` on any submit command [`24:00:00`] |
+| Container | `apptainer`, binds `/gpfs02,/gpfs/mnt/gpfs02` | `singularity` from the `singularity` module (loaded by the job itself), binds `/project` (`EPIC_BINDS` overrides) |
+| Scratch | `_CONDOR_SCRATCH_DIR` | node-local `/tmp` (`SLURM_TMPDIR`/`TMPDIR`) |
+| Job stdout/err | `condor/<chunk>.out/.err` | `slurm/<chunk>.out/.err` (plus `slurm/<job>_<task>.sched.out`, empty unless the job failed before starting) |
+| OOM retries | `retry_request_memory`, held after 4 starts | `tools/slurm_retry.sh`: a 1-CPU follow-up job per array (`afterany`) resubmits `OUT_OF_MEMORY` tasks at 2× memory up to `-R`, and `PREEMPTED`/`NODE_FAIL` tasks at the same memory, for up to 4 starts. Log: `slurm/retry.log`; every submission is in `slurm/jobs` |
+| Disk request | `request_disk = 20 GB` | none (Grex nodes have `TmpDisk=0` and about 760 GB of `/tmp`) |
+
+Notes:
+
+- **Clean environment:** the jobs run with `--export=NONE`, the equivalent of `getenv = False`. The `.sbatch` file carries the site settings (`EPIC_*`, the SLURM `PATH`).
+- **Inputs:** Grex compute nodes mount CVMFS and reach the JLab OSDF door (`dtn2304.jlab.org:8443`), so the configs work unchanged.
+- **Local test:** `_CONDOR_SCRATCH_DIR=$PWD/test-out/scratch gun/gun_job.sh 0 <run dir>` works on a Grex login node too, because the job scripts load the singularity module themselves.
+- **Queue commands:** `squeue -u $USER`, `sacct -j <id> -o JobID,State,Elapsed,MaxRSS`, `scancel <id>`. A failed task's exit code is the job's (exit-code table below). `TIMEOUT` is not retried: resubmit with a longer `-t`.
+- **Resubmission:** as on SDCC, rerun the same submit command. Chunks that already have RECO exit at once.
 
 ## Workflow
 
@@ -238,15 +273,16 @@ A config is a sourced bash file. Keys:
 
 | Path | What it is |
 |---|---|
-| `submit.sh` | Entry point. Writes the run directory and the `.sub` file, then calls `condor_submit`. A `MODE=gun` config is handed to `gun/submit_gun.sh`, a `MODE=file` config to `file/submit_file.sh`. |
-| `job.sh`, `bgmix_payload.sh` | Condor executable for the background-only and file modes, and its steps: `merge`, `simreco`, `extract` (benchmark), and `gunevgen` (overlay). |
+| `submit.sh` | Entry point. Writes the run directory and the `.sub` file, then calls `condor_submit` (Grex: the `.sbatch` file and `sbatch`). A `MODE=gun` config is handed to `gun/submit_gun.sh`, a `MODE=file` config to `file/submit_file.sh`. |
+| `site.sh` | The site layer: SDCC/Condor or Grex/SLURM, the container runtime and binds, scratch, and `submit_chunks`, which writes and submits the `.sub` or `.sbatch` file. |
+| `job.sh`, `bgmix_payload.sh` | Batch executable for the background-only and file modes, and its steps: `merge`, `simreco`, `extract` (benchmark), and `gunevgen` (overlay). |
 | `output_format.sh` | Sourced by both payloads: the npsim and eicrecon arguments for the run's `OUTPUT_FORMAT` (RNTuple or TTree), and the check of a written file's format. |
 | `gun/` | Gun mode. `submit_gun.sh`, `gun_job.sh`, `gun_payload.sh`, `steering.sh` (the swf-epicprod steering template), `gun_hepmc.py` (the gun as HepMC3, for the overlay), and `hepmc3_to_tree.cc` (ASCII to ROOT tree). |
 | `file/` | File mode: `submit_file.sh` (plain, or overlay with `-B`). It runs through `job.sh`. |
 | `mergers/` | The production merger adapters, copied unchanged from swf-epicprod `swf_epicprod/payload/mergers/` (3b8cef0). |
 | `configs/` | One sample per file. |
 | `config_data/` | Campaign background-source JSONs, from eicweb `EIC/campaigns/datasets`. |
-| `tools/` | `releases.sh`: the eic_xl releases on CVMFS and what each has. `status.sh`: RECO count, Condor states and failed stages for each run directory. `check_reco.py`: gun particles and background counts per event in a RECO file. |
+| `tools/` | `releases.sh`: the eic_xl releases on CVMFS and what each has. `status.sh`: RECO count, Condor or SLURM states and failed stages for each run directory. `slurm_retry.sh`: the OOM and preemption retries on Grex. `check_reco.py`: gun particles and background counts per event in a RECO file. |
 | `.claude/skills/epic-condor-run/` | Claude Code skill: how to run, test, monitor and check jobs with this repo. |
 | `bench/` | The merger benchmark (SignalBackgroundMerger vs TimeFrameBuilder) and the TimeFrameBuilder memory study. |
 

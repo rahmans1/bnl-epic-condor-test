@@ -1,12 +1,12 @@
 #!/bin/bash
-# Submit a generator HepMC3 file (EVGEN) to BNL SDCC HTCondor, plain or with
-# the beam backgrounds overlaid. submit.sh calls this script when the config
-# sets MODE=file.
+# Submit a generator HepMC3 file (EVGEN) to BNL SDCC HTCondor or to SLURM on
+# Grex (site.sh), plain or with the beam backgrounds overlaid. submit.sh
+# calls this script when the config sets MODE=file.
 #
 #   ./submit.sh -c configs/beagle_eAg_9x115_q2_1to10.env [options]
 #
 #   -c FILE   file configuration (MODE=file; header of configs/beagle_*.env)
-#   -n N      number of chunks (Condor jobs)          [SIGNAL_NEVENTS / events per chunk]
+#   -n N      number of chunks (batch jobs)           [SIGNAL_NEVENTS / events per chunk]
 #   -s N      first chunk index (to extend a run)                [0]
 #   -e N      events per chunk                         [EVENTS_PER_CHUNK from config]
 #   -B FILE   overlay the beam backgrounds of this background config
@@ -16,10 +16,11 @@
 #   -o DIR    output base                                         [./out]
 #   -m MB     initial request_memory                             [6000]
 #   -R MB     memory cap for automatic retries (x2 per OOM)      [12000]
+#   -t TIME   SLURM wall-time limit per job (Grex; ignored by Condor) [24:00:00]
 #   -F        keep the FULL (edm4hep) files too
 #   -H        overlay: keep the merged HepMC files too
 #   -T        write TTree files instead of RNTuple (for a release without RNTuple output)
-#   -d        dry run: write the run directory and .sub, do not submit
+#   -d        dry run: write the run directory and .sub/.sbatch, do not submit
 #
 # As run.sh with an EVGEN input: chunk c reads events c*N .. c*N+N-1 of the
 # file (npsim --skipNEvents in plain runs; the merger's signal skip in
@@ -34,24 +35,26 @@
 # energy's set runs for testing, with a warning, recorded as BG_BEAMS.
 #
 # The run directory holds run.env, backgrounds.json ([] when plain), the
-# .sub file and the Condor logs; RECO/ and LOG/ fill as chunks finish. A
-# chunk whose RECO file exists exits at once, so resubmitting is safe. A run
-# directory refuses to be extended with a different configuration.
+# .sub file and the Condor logs in condor/ (Grex: .sbatch and slurm/);
+# RECO/ and LOG/ fill as chunks finish. A chunk whose RECO file exists
+# exits at once, so resubmitting is safe. A run directory refuses to be
+# extended with a different configuration.
 set -euo pipefail
 HERE=$(dirname "$(realpath "$0")")
 TOP=$(dirname "${HERE}")
+source "${TOP}/site.sh"
 
 CONFIG="" NJOBS="" FIRST=0 OUT_BASE=${TOP}/out MEM=6000 MEM_MAX=12000 KEEP_FULL=0 KEEP_MERGED=0 DRY=0
-EPC="" BGCONFIG="" MERGER="" RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple
-while getopts "c:n:s:e:B:M:C:o:m:R:FHTd" opt; do
+EPC="" BGCONFIG="" MERGER="" RELEASE="" OUT_SET=0 OUTPUT_FORMAT=rntuple WALL=24:00:00
+while getopts "c:n:s:e:B:M:C:o:m:R:t:FHTd" opt; do
   case $opt in
     c) CONFIG=$OPTARG ;; n) NJOBS=$OPTARG ;; s) FIRST=$OPTARG ;; e) EPC=$OPTARG ;;
     B) BGCONFIG=$OPTARG ;; M) MERGER=$OPTARG ;;
-    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; d) DRY=1 ;;
-    *) sed -n '2,39p' "$0"; exit 2 ;;
+    C) RELEASE=$OPTARG ;; o) OUT_BASE=$OPTARG; OUT_SET=1 ;; m) MEM=$OPTARG ;; R) MEM_MAX=$OPTARG ;; t) WALL=$OPTARG ;; F) KEEP_FULL=1 ;; H) KEEP_MERGED=1 ;; T) OUTPUT_FORMAT=ttree ;; d) DRY=1 ;;
+    *) sed -n '2,41p' "$0"; exit 2 ;;
   esac
 done
-[ -n "${CONFIG}" ] || { sed -n '2,39p' "$0"; exit 2; }
+[ -n "${CONFIG}" ] || { sed -n '2,41p' "$0"; exit 2; }
 CONFIG=$(realpath "${CONFIG}")
 source "${CONFIG}"
 [ "${MODE:-}" = file ] || { echo "${CONFIG} does not set MODE=file"; exit 2; }
@@ -78,7 +81,7 @@ LAST=$((FIRST + NJOBS - 1))
 NEED=$(( (LAST + 1) * EVENTS_PER_CHUNK ))
 [ "${NEED}" -le "${SIGNAL_NEVENTS}" ] || { echo "chunks ${FIRST}-${LAST} need events up to ${NEED}; the file has ${SIGNAL_NEVENTS}"; exit 1; }
 COMPACT=/opt/detector/epic-${DETECTOR_VERSION}/share/epic/${DETECTOR_CONFIG}_${DETECTOR_BEAMS}.xml
-apptainer exec "${CONTAINER}" test -f "${COMPACT}" || { echo "no geometry ${COMPACT} in ${CONTAINER}"; exit 1; }
+cexec "${CONTAINER}" test -f "${COMPACT}" || { echo "no geometry ${COMPACT} in ${CONTAINER}"; exit 1; }
 
 PLAIN=1 BG_BEAMS="" MERGER_CONTAINER="" MERGER_PATH=${MERGER_PATH:-} SOURCES="" BG_SAMPLE="" INTEGRATION_WINDOW=${INTEGRATION_WINDOW:-2000}
 if [ -n "${BGCONFIG}" ]; then
@@ -118,7 +121,7 @@ fi
 else
   OUT_DIR=$(realpath -m "${OUT_BASE}/FILE/${SAMPLE}/plain")
 fi
-mkdir -p "${OUT_DIR}/condor"
+mkdir -p "${OUT_DIR}"
 
 FRAMES=${EVENTS_PER_CHUNK}
 if [ -f "${OUT_DIR}/run.env" ]; then
@@ -163,30 +166,6 @@ ENV
 
 MERGER=${MERGER:-hepmcmerger}
 MODE_LABEL=plain; [ "${PLAIN}" = 1 ] || MODE_LABEL=bg-${MERGER}
-SUB=${OUT_DIR}/condor/${SAMPLE}.${FIRST}-${LAST}.sub
-cat > "${SUB}" <<SUBF
-universe         = vanilla
-executable       = ${TOP}/job.sh
-arguments        = \$(chunk) ${OUT_DIR}
-accounting_group = group_eic
-request_memory   = ${MEM} MB
-request_cpus     = 1
-request_disk     = 20 GB
-getenv           = False
-output           = ${OUT_DIR}/condor/\$(chunk).out
-error            = ${OUT_DIR}/condor/\$(chunk).err
-log              = ${OUT_DIR}/condor/${SAMPLE}.log
-batch_name       = ${SAMPLE}.${MODE_LABEL}
-# Memory escalation: a job killed for exceeding its memory goes back to the
-# queue with twice the request, up to ${MEM_MAX} MB (HTCondor
-# retry_request_memory; SDCC enforces hard cgroup limits). After 4 starts a
-# job is held instead of looping.
-retry_request_memory = min({RequestMemory * 2, ${MEM_MAX}})
-periodic_hold    = (NumJobStarts >= 4) && (JobStatus == 1)
-periodic_hold_reason = "held after 4 starts: memory retries up to ${MEM_MAX} MB exhausted, or repeated eviction"
-queue chunk from seq ${FIRST} ${LAST} |
-SUBF
-
 echo "sample   ${SAMPLE}: $(basename "${SIGNAL_FILE}") (${SIGNAL_NEVENTS} events, status ${SIGNAL_STATUS})"
 echo "chunks   ${FIRST}-${LAST} x ${EVENTS_PER_CHUNK} events (events $((FIRST * EVENTS_PER_CHUNK))-$((NEED - 1))), seeds $((FIRST + 1))..$((LAST + 1))"
 if [ "${PLAIN}" = 1 ]; then
@@ -197,5 +176,4 @@ else
 fi
 echo "geometry ${DETECTOR_CONFIG}_${DETECTOR_BEAMS}.xml, $(basename "${CONTAINER}")"
 echo "output   ${OUT_DIR}"
-echo "sub      ${SUB}"
-if [ "${DRY}" = 1 ]; then echo "dry run: not submitted"; else condor_submit "${SUB}"; fi
+submit_chunks "${TOP}/job.sh" "${OUT_DIR}" "${SAMPLE}" "${SAMPLE}.${MODE_LABEL}" "${FIRST}" "${LAST}" "${MEM}" "${MEM_MAX}" "${WALL}" "${DRY}"

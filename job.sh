@@ -1,8 +1,8 @@
 #!/bin/bash
-# Condor executable: one chunk of a background-only or file run. The merge
-# step (skipped in a plain file run), simulation and reconstruction all run
-# in the run's one image, on one scratch directory; the outputs and the stage
-# logs are copied to OUT_DIR.
+# Batch executable (Condor or SLURM, site.sh): one chunk of a background-only
+# or file run. The merge step (skipped in a plain file run), simulation and
+# reconstruction all run in the run's one image, on one scratch directory;
+# the outputs and the stage logs are copied to OUT_DIR.
 # Usage: job.sh <chunk> <run_dir>
 set -uo pipefail
 CHUNK=$1
@@ -10,6 +10,7 @@ RUN_DIR=$2
 source "${RUN_DIR}/run.env"
 HERE=$(dirname "$(realpath "$0")")
 source "${HERE}/output_format.sh"
+source "${HERE}/site.sh"
 TASKNAME=${SAMPLE}.$(printf '%04d' "${CHUNK}")
 if [ "${PLAIN:-0}" = 1 ]; then RUN_KIND="plain file (no merge)"; else RUN_KIND="merger ${MERGER}"; fi
 echo "date: $(date)  host: $(hostname -f)  ${RUN_KIND}  image: $(basename "${CONTAINER}")"
@@ -23,7 +24,7 @@ if [ -s "${RECO_OUT}" ] && [ "${OVERWRITE:-0}" != 1 ]; then
   exit 0
 fi
 
-SCRATCH=${_CONDOR_SCRATCH_DIR:-${TMPDIR:-/tmp}}
+SCRATCH=${SCRATCH_DEFAULT}
 WORK=${SCRATCH}/bgmix-${TASKNAME}-$$
 mkdir -p "${WORK}/LOG"
 # On every exit: the stage logs go to OUT_DIR/LOG, then the scratch is
@@ -36,7 +37,7 @@ trap finish EXIT
 
 run_in() {
   local image=$1; shift
-  apptainer exec --cleanenv -B /gpfs02,/gpfs/mnt/gpfs02,"${SCRATCH}" \
+  CEXEC_EXTRA_BINDS=${SCRATCH} cexec \
     "${image}" bash "${HERE}/bgmix_payload.sh" "$@" "${CHUNK}" "${RUN_DIR}" "${WORK}"
 }
 

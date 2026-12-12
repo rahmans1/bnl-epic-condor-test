@@ -1,6 +1,6 @@
 ---
 name: epic-condor-run
-description: Run, test, monitor and check ePIC simulation jobs on BNL SDCC HTCondor with this repo, in the eic_xl container release the user chooses (it can list the available releases). Covers plain simulation of a generator HepMC3 (EVGEN) file, the same file with beam backgrounds mixed in, particle-gun singles (any particle, energy, theta range), guns overlaid on beam backgrounds, and background-only frames, with either merger (hepmcmerger by default, TimeFrameBuilder on request). Use when someone asks to run, simulate or submit a HepMC3 or EVGEN file, singles, a particle gun, backgrounds, an overlay or background mixing, or a new angular or energy configuration; to see which container releases exist or run in a specific one; to memory-profile a sample; to check job status or outputs; or to resubmit failed chunks. Also use it when someone wants to learn the commands: show or explain them, or write a reusable script, without running anything.
+description: Run, test, monitor and check ePIC simulation jobs on BNL SDCC HTCondor or on Grex (UManitoba, SLURM) with this repo, in the eic_xl container release the user chooses (it can list the available releases). Covers plain simulation of a generator HepMC3 (EVGEN) file, the same file with beam backgrounds mixed in, particle-gun singles (any particle, energy, theta range), guns overlaid on beam backgrounds, and background-only frames, with either merger (hepmcmerger by default, TimeFrameBuilder on request). Use when someone asks to run, simulate or submit a HepMC3 or EVGEN file, singles, a particle gun, backgrounds, an overlay or background mixing, or a new angular or energy configuration; to see which container releases exist or run in a specific one; to memory-profile a sample; to check job status or outputs; or to resubmit failed chunks. Also use it when someone wants to learn the commands: show or explain them, or write a reusable script, without running anything.
 ---
 
 # Running ePIC jobs on SDCC Condor with this repo
@@ -10,6 +10,19 @@ there, on an SDCC submit node (e.g. `eicsub01`), with the repo on GPFS: the
 jobs read the scripts in place and mount only `/gpfs02` and `/gpfs/mnt/gpfs02`.
 `README.md` is the full reference (modes, workflow diagrams, config keys,
 exit codes). Read it when something here is not enough.
+
+## On Grex (SLURM) instead of SDCC
+
+The same submit commands work on Grex, with the repo under `/project`.
+`site.sh` picks the site by itself; README "Running on Grex (SLURM)" has the
+details. Translate the Condor-specific parts of this runbook like this:
+
+- **Logs:** `slurm/` instead of `condor/` in the run directory (`slurm/<chunk>.out/.err`; `slurm/jobs` lists every array submitted; `slurm/retry.log` the automatic retries).
+- **Wall time:** add `-t HH:MM:SS` (default 24:00:00). Use `-t 01:00:00` for small tests. A `TIMEOUT` is not retried: resubmit with a longer `-t`.
+- **Queue:** `squeue -u $USER` / `sacct -j <ids> -o JobID,State,ExitCode,Elapsed,MaxRSS` instead of `condor_q` / `condor_history`. `tools/status.sh` shows pending/running and the final states that are not COMPLETED. To wait: `until [ -z "$(squeue -h -j <ids>)" ]; do sleep 60; done`.
+- **Memory:** `tools/slurm_retry.sh` follow-up jobs (named `retry.<id>`, pending on a dependency) resubmit OOM tasks at 2× up to `-R`, and preempted tasks as they were. There is no hold: after 4 starts the retry log says so. Don't cancel the `retry.*` jobs.
+- **Containers:** `singularity` (module `singularity`), not `apptainer`, with `-B /project`. For `check_reco.py`: `module load singularity; singularity exec --cleanenv -B /project <CONTAINER> python3 tools/check_reco.py ...`.
+- **Account/partitions:** `EPIC_SLURM_ACCOUNT` (default `def-wdconinc`), `EPIC_SLURM_PARTITION` (default `skylake,genoa,largemem`). Ask before changing them.
 
 ## Teaching mode: when the user wants to learn the commands
 

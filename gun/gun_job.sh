@@ -1,7 +1,7 @@
 #!/bin/bash
-# Condor executable for one particle-gun chunk. A plain gun runs
-# gun_payload.sh in CONTAINER. An overlay (GUN_OVERLAY=1) runs bgmix_payload.sh's
-# gunevgen, merge and simreco steps. Both run on scratch, then copy RECO
+# Batch executable (Condor or SLURM, site.sh) for one particle-gun chunk. A
+# plain gun runs gun_payload.sh in CONTAINER. An overlay (GUN_OVERLAY=1) runs
+# bgmix_payload.sh's gunevgen, merge and simreco steps. Both run on scratch, then copy RECO
 # (FULL with -F, the merged HepMC with -H) to OUT_DIR.
 # Usage: gun/gun_job.sh <chunk> <run_dir>
 set -uo pipefail
@@ -10,6 +10,7 @@ RUN_DIR=$2
 source "${RUN_DIR}/run.env"
 HERE=$(dirname "$(realpath "$0")")
 source "$(dirname "${HERE}")/output_format.sh"
+source "$(dirname "${HERE}")/site.sh"
 TASKNAME=${SAMPLE}.$(printf '%04d' "${CHUNK}")
 echo "date: $(date)  host: $(hostname -f)  gun: ${SAMPLE}"
 
@@ -19,7 +20,7 @@ if [ -s "${RECO_OUT}" ] && [ "${OVERWRITE:-0}" != 1 ]; then
   exit 0
 fi
 
-SCRATCH=${_CONDOR_SCRATCH_DIR:-${TMPDIR:-/tmp}}
+SCRATCH=${SCRATCH_DEFAULT}
 WORK=${SCRATCH}/gun-${TASKNAME}-$$
 mkdir -p "${WORK}/LOG"
 finish() {
@@ -34,7 +35,7 @@ if [ "${GUN_OVERLAY:-0}" = 1 ]; then
   # frames. These are bgmix_payload.sh's steps, run as in the background-only job.
   run_bg() {
     local image=$1; shift
-    apptainer exec --cleanenv -B /gpfs02,/gpfs/mnt/gpfs02,"${SCRATCH}" \
+    CEXEC_EXTRA_BINDS=${SCRATCH} cexec \
       "${image}" bash "${TOP}/bgmix_payload.sh" "$1" "${CHUNK}" "${RUN_DIR}" "${WORK}"
   }
   TOP=$(dirname "${HERE}")
@@ -42,7 +43,7 @@ if [ "${GUN_OVERLAY:-0}" = 1 ]; then
   run_bg "${MERGER_CONTAINER}" merge || exit $?
   run_bg "${CONTAINER}" simreco || exit $?
 else
-  apptainer exec --cleanenv -B /gpfs02,/gpfs/mnt/gpfs02,"${SCRATCH}" \
+  CEXEC_EXTRA_BINDS=${SCRATCH} cexec \
     "${CONTAINER}" bash "${HERE}/gun_payload.sh" "${CHUNK}" "${RUN_DIR}" "${WORK}" || exit $?
 fi
 
